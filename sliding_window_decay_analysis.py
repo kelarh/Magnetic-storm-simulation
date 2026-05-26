@@ -34,12 +34,20 @@ CLEANED_PARQUET = "champ_2003_oct_dec_cleaned.parquet"  # 清洗后文件
 OUTPUT_DIR = Path("sliding_window_results")
 OUTPUT_DIR.mkdir(exist_ok=True)
 
-WINDOW_HOURS = 1.0          # 窗口长度 (小时)
-STEP_HOURS = 1.0            # 滑动步长 (小时)
+WINDOW_HOURS = 3.0          # 窗口长度 (小时)
+STEP_HOURS = 1.5            # 滑动步长 (小时)
 MIN_POINTS = 10             # 窗口内最少点数要求
 USE_DSST = True             # 是否使用 DSST 方法 (耗时较大，默认关闭)
 QUIET_METHOD_OUTPUT = True  # 静默 energy/gauss/dsst 内部打印
 PROGRESS_MIN_INTERVAL = 5 # 进度条刷新间隔（秒），减小终端跳动
+
+# Savitzky-Golay 参数：窗口长度 和 多项式阶数
+# - SG_WINDOW: 若为正整数，则作为首选窗口长度（若为偶数会减 1 变成奇数），
+#   当 SG_WINDOW > 窗口内点数时会被限制为点数并取奇数。设置为 None 则使用自动策略（<=51，且为奇数）。
+#   默认使用 180（会在必要时变为 179，以满足奇数要求）。
+# - SG_POLYORDER: 多项式阶数，默认 1
+SG_WINDOW = 180
+SG_POLYORDER = 1
 
 # 卫星和轨道参数 (与 test_method.py 保持一致)
 sat = SatelliteParams()
@@ -136,12 +144,16 @@ def sliding_window_analysis(df):
                 # ---- 能量法 ----
                 set_status("energy", points)
                 energy_res = call_method(run_energy_method_analysis, energy_cfg, gcrs_input=df_win, make_plot=False)
-                delta_a_energy = energy_res["delta_a_df"]["delta_a_m"].iloc[-1]
+                energy_delta_series = energy_res["delta_a_df"]["delta_a_m"]
+                delta_a_energy = energy_delta_series.iloc[-1]
+                delta_a_energy_rel = delta_a_energy - energy_delta_series.iloc[0]
                 
                 # ---- 高斯法 ----
                 set_status("gauss", points)
                 gauss_res = call_method(run_gauss_variational_analysis, gauss_cfg, gcrs_input=df_win, make_plot=False)
-                delta_a_gauss = gauss_res["delta_a_df"]["delta_a_m"].iloc[-1]
+                gauss_delta_series = gauss_res["delta_a_df"]["delta_a_m"]
+                delta_a_gauss = gauss_delta_series.iloc[-1]
+                delta_a_gauss_rel = delta_a_gauss - gauss_delta_series.iloc[0]
                 
                 # ---- DSST 法（可选）----
                 if USE_DSST:
@@ -153,22 +165,31 @@ def sliding_window_analysis(df):
                     n_points = len(dsst_res["delta_a_df"])
                     if n_points >= 5:
                         set_status("sg", points)
-                        sg_window = min(51, n_points if (n_points % 2 == 1) else (n_points - 1))
+                        # 选择 SG 窗口：优先使用配置的 SG_WINDOW，否则回退到自动选择（<=51 且为奇数）
+                        if isinstance(SG_WINDOW, int) and SG_WINDOW > 0:
+                            desired = min(SG_WINDOW, n_points)
+                            sg_window = desired if (desired % 2 == 1) else max(1, desired - 1)
+                        else:
+                            sg_window = min(51, n_points if (n_points % 2 == 1) else (n_points - 1))
                         sg_result = call_method(
                             run_sg_filter_analysis,
                             dsst_res["delta_a_df"][["t_hour", "delta_a_m"]],
                             outdir=str(OUTPUT_DIR),
                             window_length=sg_window,
-                            polyorder=1,
+                            polyorder=SG_POLYORDER,
                             make_plot=False,
                         )
-                        delta_a_dsst_sg = sg_result["delta_a_df"]["delta_a_sg_m"].iloc[-1]
+                        sg_delta_series = sg_result["delta_a_df"]["delta_a_sg_m"]
+                        delta_a_dsst_sg = sg_delta_series.iloc[-1]
+                        delta_a_dsst_sg_rel = delta_a_dsst_sg - sg_delta_series.iloc[0]
                         rate_dsst = delta_a_dsst_sg / WINDOW_HOURS
                     else:
                         delta_a_dsst_sg = np.nan
+                        delta_a_dsst_sg_rel = np.nan
                         rate_dsst = np.nan
                 else:
                     delta_a_dsst_sg = np.nan
+                    delta_a_dsst_sg_rel = np.nan
                     rate_dsst = np.nan
                 
                 done += 1
@@ -179,10 +200,13 @@ def sliding_window_analysis(df):
                     "window_start_utc": current,
                     "window_end_utc": window_end,
                     "delta_a_energy_m": delta_a_energy,
+                    "delta_a_energy_rel_m": delta_a_energy_rel,
                     "rate_energy_m_per_h": delta_a_energy / WINDOW_HOURS,
                     "delta_a_gauss_m": delta_a_gauss,
+                    "delta_a_gauss_rel_m": delta_a_gauss_rel,
                     "rate_gauss_m_per_h": delta_a_gauss / WINDOW_HOURS,
                     "delta_a_dsst_sg_m": delta_a_dsst_sg,
+                    "delta_a_dsst_sg_rel_m": delta_a_dsst_sg_rel,
                     "rate_dsst_sg_m_per_h": rate_dsst,
                 }
                 records.append(record)
