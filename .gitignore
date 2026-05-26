@@ -23,5 +23,7 @@ env/
 *.zip
 *.gz
 *.sp3
+*.html
+*.pdf
 
 *.egg-info/
