@@ -1,9 +1,11 @@
 """
 L64 SP3 一体化处理脚本。
 
-仅保留两个可配置参数：
+仅保留四个可配置参数：
 - resource-url: 信息源根地址
 - parent-dir: 输出父目录
+- start: 开始日期
+- end: 结束日期
 
 输出目录树固定为：
 parent-dir/
@@ -57,7 +59,14 @@ class LinkParser(html.parser.HTMLParser):
 
 
 def parse_date(value: str) -> date:
-    return datetime.strptime(value, "%Y-%m-%d").date()
+    s = value.strip()
+    # 允许多种分隔符（- . /）并接受单数字的月/日
+    s = re.sub(r"[./]", "-", s)
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if not m:
+        raise ValueError(f"无效的日期格式: {value!r}；期望 YYYY-MM-DD（可使用 - . / 作为分隔符）")
+    y, mo, da = m.groups()
+    return date(int(y), int(mo), int(da))
 
 
 def iter_dates(start: date, end: date) -> Iterable[date]:
@@ -246,8 +255,10 @@ def convert_sp3_files(input_root: Path, csv_output_dir: Path, output_path: Path,
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="L64 SP3 下载、解压、转换工具")
-    parser.add_argument("--resource-url", default=DEFAULT_RESOURCE_URL, help="信息源根地址")
+    parser.add_argument("--resource-url", "--resouce-url", dest="resource_url", default=DEFAULT_RESOURCE_URL, help="信息源根地址")
     parser.add_argument("--parent-dir", default=DEFAULT_PARENT_DIR, help="父目录，输出树将生成在此目录下")
+    parser.add_argument("--start", default=DEFAULT_START, help="开始日期，格式 YYYY-MM-DD")
+    parser.add_argument("--end", default=DEFAULT_END, help="结束日期，格式 YYYY-MM-DD")
     return parser
 
 
@@ -264,8 +275,8 @@ def main() -> None:
 
     download_sp3_files(
         resource_url=resource_url,
-        start=parse_date(DEFAULT_START),
-        end=parse_date(DEFAULT_END),
+        start=parse_date(args.start),
+        end=parse_date(args.end),
         output_root=download_root,
     )
 
