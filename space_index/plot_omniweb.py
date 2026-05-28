@@ -100,8 +100,8 @@ def plot_df(df: pd.DataFrame, out_path: Path):
 
 def main():
     p = argparse.ArgumentParser(description='Parse OMNIWeb HTML and plot parameters')
-    p.add_argument('--input', '-i', default='space_index/OMNIWeb Results.html', help='输入 HTML 文件路径')
-    p.add_argument('--output', '-o', default='omni_plot.png', help='输出图片文件路径')
+    p.add_argument('--input', '-i', default='space_index/OMNIWeb_Results2003.html', help='输入 HTML 文件路径')
+    p.add_argument('--output', '-o', default='space_index/2003.png', help='输出图片文件路径')
     args = p.parse_args()
 
     html_path = Path(args.input)
