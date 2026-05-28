@@ -6,7 +6,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from decay_analyzer.data.sp3_gcrf import process_sp3_to_gcrf_csv   # 根据你的实际导入调整
 
 # ========== 配置 ==========
-SP3_ROOT = "./2003"                # SP3 文件根目录
+SP3_ROOT = "./GRACE-FO_2024/sp3/2024"  # SP3 文件根目录 
 CSV_OUTPUT_DIR = "./csv_temp"      # 中间 CSV 存放目录
 MERGED_OUTPUT = "./champ_2003_oct_dec.parquet"
 USE_MULTIPROCESSING = True

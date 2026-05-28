@@ -16,6 +16,7 @@ import argparse
 import contextlib
 import io
 import inspect
+import os
 import time
 from pathlib import Path
 
@@ -50,6 +51,28 @@ SG_POLYORDER = 1
 
 sat = SatelliteParams()
 orbit = OrbitPhysicsParams()
+
+
+def clean_data(input_parquet: Path) -> Path:
+    """清洗原始 Parquet：按时间排序、去重、过滤无穷/缺失值，并保存为新文件。"""
+    cleaned_parquet = input_parquet.with_name(f"{input_parquet.stem}_cleaned.parquet")
+    print("正在清洗数据...")
+    df = pd.read_parquet(input_parquet)
+    df["t_utc"] = pd.to_datetime(df["t_utc"])
+    df = df.sort_values("t_utc").reset_index(drop=True)
+    df = df.drop_duplicates(subset="t_utc", keep="first")
+
+    df = df.replace([np.inf, -np.inf], np.nan)
+    required_cols = [c for c in ["x", "y", "z", "vx", "vy", "vz"] if c in df.columns]
+    if required_cols:
+        df = df.dropna(subset=required_cols)
+
+    deltas = df["t_utc"].diff().dt.total_seconds()
+    print(f"时间间隔统计 (秒):\n{deltas.describe(percentiles=[0.1, 0.5, 0.9])}")
+
+    df.to_parquet(cleaned_parquet, index=False)
+    print(f"清洗后数据点总数: {len(df)}, 已保存至 {cleaned_parquet}")
+    return cleaned_parquet
 
 
 def supports_kwarg(func, name: str) -> bool:
@@ -305,7 +328,14 @@ def main() -> None:
 
     output_dir, out_csv = build_output_paths(input_parquet, Path(args.output_dir) if args.output_dir else None)
 
-    df = pd.read_parquet(input_parquet)
+    cleaned_parquet = input_parquet.with_name(f"{input_parquet.stem}_cleaned.parquet")
+    if cleaned_parquet.exists():
+        print(f"清洗后的文件已存在: {cleaned_parquet}，直接加载")
+        input_for_analysis = cleaned_parquet
+    else:
+        input_for_analysis = clean_data(input_parquet)
+
+    df = pd.read_parquet(input_for_analysis)
     df["t_utc"] = pd.to_datetime(df["t_utc"])
     df = df.sort_values("t_utc").reset_index(drop=True)
 
