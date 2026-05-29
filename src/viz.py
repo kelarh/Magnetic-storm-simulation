@@ -55,7 +55,20 @@ def friendly_label(col: str) -> str:
 
 
 def delta_label(col: str) -> str:
-    method = col.split("_", 1)[0].capitalize() if "_" in col else col.capitalize()
+    parts = col.split("_")
+    method = None
+    if parts and parts[0].lower() == "delta":
+        # expected pattern: delta_a_<method>_day_m or delta_a_<method_parts>_day_m
+        if len(parts) >= 4:
+            method_parts = parts[2:-2]
+            method = " ".join(method_parts).replace("_", " ").strip().capitalize()
+        else:
+            method = parts[1].capitalize() if len(parts) > 1 else col.capitalize()
+    elif parts and parts[0].lower() == "rate":
+        method = parts[1].capitalize() if len(parts) > 1 else parts[0].capitalize()
+    else:
+        method = parts[0].capitalize() if parts else col.capitalize()
+
     if "from_initial" in col:
         return f"{method} (init)"
     if "window" in col:
@@ -116,18 +129,29 @@ def plot_global_decay_rate(csv_res: Path, out_png: Path, use_dsst: bool | None =
     if time_col is None:
         return
 
+    # find available rate columns (support both *_m_per_h and *_m_per_day naming)
+    candidates = [
+        ("energy", "Energy", "#1f77b4"),
+        ("gauss", "Gauss", "#ff7f0e"),
+        ("dsst", "DSST+SG", "#2ca02c"),
+    ]
+    cols_to_plot: list[tuple[str, str, str | None]] = []
+    any_per_h = False
+    for key, label, color in candidates:
+        # prefer patterns like 'rate_<key>_m_per_*' or '<key>_rate_m_per_*' or '<key>_rate_*'
+        found = None
+        for col in df_res.columns:
+            low = col.lower()
+            if key in low and "rate" in low:
+                found = col
+                break
+        if found:
+            cols_to_plot.append((found, label, color))
+            if found.endswith("_m_per_h"):
+                any_per_h = True
+
     fig, ax = plt.subplots(figsize=(12, 6))
-    plotted = plot_series_collection(
-        ax,
-        df_res,
-        time_col,
-        [
-            ("rate_energy_m_per_h", "Energy", "#1f77b4"),
-            ("rate_gauss_m_per_h", "Gauss", "#ff7f0e"),
-            ("rate_dsst_sg_m_per_h", "DSST+SG", "#2ca02c"),
-        ],
-        use_dsst=use_dsst,
-    )
+    plotted = plot_series_collection(ax, df_res, time_col, cols_to_plot, use_dsst=use_dsst)
 
     if plotted == 0:
         print(f"在 {csv_res} 中未发现可绘制的速率列（或数据全为 NaN）")
@@ -135,7 +159,8 @@ def plot_global_decay_rate(csv_res: Path, out_png: Path, use_dsst: bool | None =
         return
 
     ax.set_xlabel("UTC Time")
-    ax.set_ylabel("Decay Rate (m/h)")
+    unit_label = "m/hour" if any_per_h else "m/day"
+    ax.set_ylabel(f"Decay Rate ({unit_label})")
     ax.set_title(f"CHAMP Semi-major Axis Decay Rate (window={WINDOW_HOURS}h, step={STEP_HOURS}h)")
     dedupe_legend(ax)
     ax.grid(alpha=0.3)
@@ -156,8 +181,20 @@ def plot_rate_and_delta(csv_res: Path, out_png_rate: Path, out_png_delta: Path, 
     if time_col is None:
         return
 
-    rate_cols = [c for c in df_res.columns if c.endswith("_m_per_h") or c.startswith("rate_")]
-    delta_cols = [c for c in df_res.columns if ("delta" in c or "Delta" in c) and c.endswith("_m") and not c.endswith("_m_per_h")]
+    # detect rate columns: support both per-day and per-hour naming and 'rate' in name
+    rate_cols = [
+        c
+        for c in df_res.columns
+        if ("rate" in c.lower()) or c.endswith("_m_per_day") or c.endswith("_m_per_h")
+    ]
+    # detect delta columns (legacy patterns kept)
+    delta_cols = [
+        c
+        for c in df_res.columns
+        if ("delta" in c.lower() or "Delta" in c) and (
+            c.endswith("_day_m") or c.endswith("_m_day") or c.endswith("_day_m") or c.endswith("_m")
+        )
+    ]
 
     fig_r, ax_r = plt.subplots(figsize=(12, 6))
     plotted_rate = plot_series_collection(
@@ -170,8 +207,11 @@ def plot_rate_and_delta(csv_res: Path, out_png_rate: Path, out_png_delta: Path, 
     if plotted_rate == 0:
         print(f"未在 {csv_res} 中找到可绘制的速率列")
     else:
+        # determine unit from column names
+        any_per_h = any(c.endswith("_m_per_h") for c in rate_cols)
+        unit_label = "m/hour" if any_per_h else "m/day"
         ax_r.set_xlabel("UTC Time")
-        ax_r.set_ylabel("Decay Rate (m/h)")
+        ax_r.set_ylabel(f"Decay Rate ({unit_label})")
         ax_r.set_title(f"Windowed Decay Rate (window={WINDOW_HOURS}h step={STEP_HOURS}h)")
         dedupe_legend(ax_r, ncol=2)
         ax_r.grid(alpha=0.3)
@@ -197,7 +237,7 @@ def plot_rate_and_delta(csv_res: Path, out_png_rate: Path, out_png_delta: Path, 
         print(f"未在 {csv_res} 中找到可绘制的衰减量列")
     else:
         ax_d.set_xlabel("UTC Time")
-        ax_d.set_ylabel("Delta a (m)")
+        ax_d.set_ylabel("Delta a (m/day)")
         ax_d.set_title(f"Delta a (window={WINDOW_HOURS}h step={STEP_HOURS}h)")
         dedupe_legend(ax_d, ncol=2)
         ax_d.grid(alpha=0.3)
@@ -214,12 +254,14 @@ def plot_rate_and_delta(csv_res: Path, out_png_rate: Path, out_png_delta: Path, 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="绘制窗口滑动结果")
-    parser.add_argument("--input_csv", dest="input_csv_flag", help="输入 CSV 文件路径")
+    # accept either --input / -i / --input_csv or a positional path
+    parser.add_argument("--input", "-i", "--input_csv", dest="input_csv", help="输入 CSV 文件路径")
+    parser.add_argument("input_pos", nargs="?", help="输入 CSV 文件路径（位置参数）")
     parser.add_argument("--output-dir", default=None, help="输出目录，默认是输入文件同目录")
     args = parser.parse_args()
-    input_csv = args.input_csv_flag or args.input_csv
+    input_csv = args.input_csv or args.input_pos
     if not input_csv:
-        parser.error("必须提供输入 CSV 文件路径，可使用位置参数或 --input_csv")
+        parser.error("必须提供输入 CSV 文件路径，可使用位置参数或 --input")
     args.input_csv = input_csv
     return args
 
